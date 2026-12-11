@@ -1,0 +1,47 @@
+{
+  "_about": "Everything a film plan may use. make.js and planner.py both validate against this list.",
+  "locations": {
+    "city_night": "night city street, skyline with lit windows, street lamps, car light trails",
+    "office": "modern office interior, big window over the city, desk, monitor glow, plant",
+    "stadium": "football stadium at night, floodlights, crowd in the stands, green pitch",
+    "sunset": "seaside at sunset, sun over the sea, island silhouette, gulls, sand",
+    "showroom": "dark luxury car showroom, spotlights, glossy floor, a sports car",
+    "yacht": "deck of a yacht on open sea, railing, distant coast",
+    "stage": "concert stage, spotlight beams, LED wall glow, crowd with raised phones in front",
+    "chart": "abstract dark space with a rising bar chart and growth line, sparkles",
+    "mountain": "mountain summit above the clouds at dawn, layered ranges",
+    "room": "small bedroom at night, desk lamp, laptop, window with the moon: humble beginnings"
+  },
+  "times": ["day", "sunset", "night", "dawn"],
+  "actions": {
+    "none": "no hero in this shot (establishing / landscape)",
+    "stand": "hero stands, breathing, looking at camera",
+    "walk": "hero walks toward the camera",
+    "run": "hero runs (side view, sporty)",
+    "point": "hero points forward",
+    "cheer": "hero raises both arms",
+    "celebrate": "hero cheers with a burst of confetti",
+    "think": "hand on chin, thinking",
+    "phone": "looks at a phone",
+    "wave": "waves",
+    "thumbs_up": "thumbs up",
+    "clap": "claps",
+    "look_up": "looks up at the sky, determined",
+    "typing": "types at a laptop on a desk"
+  },
+  "shots": ["wide", "medium", "close"],
+  "cameras": ["static", "push_in", "pull_out", "pan_left", "pan_right", "rise", "handheld", "orbit"],
+  "moods": ["calm", "inspiring", "mysterious", "tense", "epic", "triumphant"],
+  "transitions": ["cut", "fade", "dip", "flash", "whip", "zoom"],
+  "accents": ["none", "flash", "confetti", "fireworks", "burst", "crowd", "growth"],
+  "hero": {
+    "skin": ["#F3D2B3", "#E6B48C", "#D49A72", "#C98A62", "#A86E4B", "#8D5A3B", "#6B4430"],
+    "hair": ["#1C1512", "#2B211E", "#5A3A22", "#8C5A2B", "#C9A063", "#9A9A9A"],
+    "hairStyle": ["quiff", "short", "buzz", "curlytop", "long", "curly", "bun", "ponytail", "bald"],
+    "outfit": ["suit", "shirt", "tee", "hoodie", "jersey", "dress"],
+    "facialHair": ["none", "stubble", "mustache", "trimmed", "beard"],
+    "glasses": ["none", "round", "square", "sun"],
+    "build": ["slim", "regular", "broad"]
+  },
+  "limits": { "scenes": [3, 8], "bars": [2, 6], "narrationWords": 26 }
+}
