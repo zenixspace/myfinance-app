@@ -1,3 +1,4 @@
 out/
 plan.data.js
 .lock
+__pycache__/
