@@ -1,7 +1,9 @@
 """Topic -> film plan (JSON) for the ZENIX auto-film engine.
 
-Two planners:
+Three planners:
   * template_plan(topic)  - free, offline: picks scenes from keywords; narration is generic. A DEMO plan.
+  * claude_code_plan(topic) - Claude writes the script through Claude Code already logged in on this computer
+                            (`claude -p`, no API key). It counts toward the user's Claude subscription limits.
   * claude_plan(topic)    - PAID: one Claude API call writes the script, picks scenes, camera and mood.
                             Runs only when the caller passes confirm_paid=True (the UI asks the user first).
                             Needs the official `anthropic` package and a credential: ANTHROPIC_API_KEY in
@@ -12,7 +14,11 @@ Both return a dict that make.js accepts; make.js re-checks every value against c
 from __future__ import annotations
 
 import json
+import os
 import re
+import shutil
+import subprocess
+import tempfile
 from pathlib import Path
 
 ENGINE_DIR = Path(__file__).resolve().parent.parent
@@ -155,6 +161,85 @@ def claude_plan(topic: str, *, confirm_paid: bool, language: str = "English", n_
     usage = getattr(response, "usage", None)
     if usage is not None:
         data["_usage"] = {"input_tokens": usage.input_tokens, "output_tokens": usage.output_tokens}
+    return data
+
+
+# ----------------------------------------------------------------------------- Claude Code planner (subscription, no key)
+def _normalize(data: dict, topic: str, language: str) -> dict:
+    """Keep only values the engine can draw; anything unknown falls back to the free template's choice."""
+    base = template_plan(topic, language)
+    lo, hi = CATALOG["limits"]["scenes"]
+    scenes = [s for s in data.get("scenes", []) if isinstance(s, dict)][:hi]
+    if len(scenes) < lo:
+        raise RuntimeError(f"Claude вернул {len(scenes)} сцен(ы), нужно минимум {lo}.")
+    allowed = {"location": CATALOG["locations"].keys(), "time": CATALOG["times"], "action": CATALOG["actions"].keys(),
+               "shot": CATALOG["shots"], "camera": CATALOG["cameras"], "mood": CATALOG["moods"],
+               "transition": CATALOG["transitions"], "accent": CATALOG["accents"]}
+    out_scenes = []
+    for i, sc in enumerate(scenes):
+        ref = base["scenes"][min(i, len(base["scenes"]) - 1)]
+        clean = {k: (sc.get(k) if sc.get(k) in list(v) else ref[k]) for k, v in allowed.items()}
+        clean["narration"] = str(sc.get("narration") or "").strip()
+        out_scenes.append(clean)
+    hero = dict(base["hero"])
+    for k, v in (data.get("hero") or {}).items():
+        if k == "shirt" and isinstance(v, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", v):
+            hero[k] = v
+        elif k in CATALOG["hero"] and v in CATALOG["hero"][k]:
+            hero[k] = v
+    return {"title": str(data.get("title") or base["title"])[:80], "topic": topic, "format": "9:16", "language": language,
+            "hero": hero, "voice": {"engine": "auto"}, "scenes": out_scenes}
+
+
+def _find_claude() -> str | None:
+    for name in ("claude", "claude.exe", "claude.cmd"):
+        p = shutil.which(name)
+        if p:
+            return p
+    for p in (Path.home() / ".local" / "bin" / "claude.exe", Path(os.environ.get("APPDATA", "")) / "npm" / "claude.cmd"):
+        if p.is_file():
+            return str(p)
+    return None
+
+
+def claude_code_plan(topic: str, *, confirm: bool, language: str = "English", n_scenes: int = 4, timeout: int = 300) -> dict:
+    """Claude writes the plan through the Claude Code CLI on this computer (the user's own login, no API key).
+    Runs with no tools and no MCP servers: it only writes text. Refuses unless confirm is True."""
+    if not confirm:
+        raise PermissionError("Claude Code planning uses the user's Claude subscription: the user must allow it first.")
+    exe = _find_claude()
+    if not exe:
+        raise RuntimeError("Claude Code не найден на этом компьютере. Установите его или выберите бесплатный шаблон.")
+    prompt = (_system_prompt(language, n_scenes)
+              + "\n\nAnswer with ONLY one JSON object (no markdown, no comments) that matches this JSON Schema:\n"
+              + json.dumps(_schema(), ensure_ascii=False)
+              + f"\n\nTopic of the film: {topic}")
+    env = dict(os.environ)
+    for k in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"):  # use the Claude Code login, not a key from .env
+        env.pop(k, None)
+    cmd = [exe, "-p", "--output-format", "json", "--tools", "", "--no-session-persistence", "--strict-mcp-config"]
+    flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+    with tempfile.TemporaryDirectory() as tmp:
+        try:
+            r = subprocess.run(cmd, input=prompt, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                               cwd=tmp, env=env, timeout=timeout, creationflags=flags)
+        except subprocess.TimeoutExpired:
+            raise RuntimeError("Claude Code не ответил вовремя. Попробуйте ещё раз.") from None
+    try:
+        res = json.loads(r.stdout.strip().splitlines()[-1] if r.stdout.strip() else "{}")
+    except json.JSONDecodeError:
+        res = {}
+    text = str(res.get("result") or "")
+    if r.returncode != 0 or res.get("is_error") or not text:
+        why = (text or r.stderr or r.stdout or "").strip()[:300]
+        if re.search(r"login|log in|api key|auth", why, re.I):
+            why = "Claude Code не залогинен: откройте PowerShell, запустите claude и войдите (/login). " + why
+        raise RuntimeError(f"Claude Code не написал план: {why or 'код ' + str(r.returncode)}")
+    m1, m2 = text.find("{"), text.rfind("}")
+    if m1 < 0 or m2 <= m1:
+        raise RuntimeError("Claude Code ответил не JSON-планом. Попробуйте ещё раз или переформулируйте тему.")
+    data = _normalize(json.loads(text[m1:m2 + 1]), topic, language)
+    data["source"] = "claude code (your Claude login)"
     return data
 
 

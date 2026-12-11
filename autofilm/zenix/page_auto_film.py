@@ -16,7 +16,7 @@ from pathlib import Path
 import streamlit as st
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from planner import CATALOG, claude_plan, template_plan  # noqa: E402
+from planner import CATALOG, _find_claude, claude_code_plan, claude_plan, template_plan  # noqa: E402
 import eleven  # noqa: E402
 
 ENGINE_DIR = Path(__file__).resolve().parent.parent  # the autofilm folder (make.js lives here)
@@ -105,9 +105,16 @@ def render(out_dir: str | Path) -> None:
 
     topic = st.text_area("Тема видео", placeholder="Например: как молодой мечтатель построил бизнес-империю", key="af_topic")
 
-    planner = st.radio("Кто пишет сценарий", ["Бесплатный шаблон (DEMO)", "Claude (платно)"], key="af_planner", horizontal=True)
+    planner = st.radio("Кто пишет сценарий", ["Claude (через Claude Code, без ключа)", "Бесплатный шаблон (DEMO)", "Claude API (платно, нужен ключ)"],
+                       key="af_planner", horizontal=True)
     paid_ok = False
-    if planner.startswith("Claude"):
+    if planner.startswith("Claude (через"):
+        if not _find_claude():
+            st.error("Claude Code не найден на этом компьютере.")
+        st.info("Сценарий пишет Claude через Claude Code, в котором вы уже вошли. Ключ API не нужен: "
+                "расходуется лимит вашей подписки Claude, как обычное сообщение. Занимает 30–90 секунд.")
+        paid_ok = st.checkbox("Разрешаю Claude Code написать сценарий", value=True, key="af_cc_ok")
+    elif planner.startswith("Claude API"):
         if not _has_claude_credentials():
             st.error("Ключ Claude не найден. Добавьте ANTHROPIC_API_KEY в файл .env (не в чат) и перезапустите ZENIX.")
         st.info("Один вызов Claude (модель claude-opus-5-5) стоит обычно несколько центов. Он спишется с вашего API-аккаунта.")
@@ -120,7 +127,13 @@ def render(out_dir: str | Path) -> None:
 
     if st.button("1. Написать план", disabled=not topic.strip(), key="af_plan_btn"):
         try:
-            if planner.startswith("Claude"):
+            if planner.startswith("Claude (через"):
+                if not paid_ok:
+                    st.warning("Сначала поставьте галочку разрешения.")
+                    st.stop()
+                with st.spinner("Claude пишет сценарий через Claude Code…"):
+                    plan = claude_code_plan(topic.strip(), confirm=True, language=language)
+            elif planner.startswith("Claude API"):
                 if not paid_ok:
                     st.warning("Сначала подтвердите платный вызов.")
                     st.stop()
