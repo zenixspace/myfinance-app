@@ -33,9 +33,10 @@ MODELS = {
     "eleven_flash_v2_5": ("Flash v2.5: быстрее и примерно вдвое дешевле", 0.5),
 }
 DEFAULT_MODEL = "eleven_multilingual_v2"
-# A deep cinematic narrator from the ElevenLabs voice library (the voice of the test film).
-# If the account cannot use it, pick another one from list_voices().
-DEFAULT_VOICE = {"voice_id": "NAnfFTJu9wm0sO8jTLRA", "name": "Karti - Deep & Cinematic Narrator"}
+# Library voices (like Karti, the voice of the test film) work through the API only on paid plans.
+# On the free plan the default is the first of these standard (premade) narrators that the account has.
+PREFERRED = ("Brian", "George", "Daniel", "Adam", "Bill", "Eric")
+LIBRARY_CATEGORIES = {"professional", "famous", "high_quality"}
 
 
 class ElevenError(RuntimeError):
@@ -103,6 +104,8 @@ def _request(method: str, path: str, body: dict | None = None, accept: str = "ap
             429: "слишком много запросов или превышена квота; попробуйте позже",
         }.get(e.code, f"ошибка ElevenLabs (HTTP {e.code})")
         detail = detail.replace(key, "***")[:200]
+        if "library voices" in detail.lower():
+            reason = "на бесплатном тарифе голоса из библиотеки (как Karti) через API недоступны; выберите стандартный голос"
         raise ElevenError(reason + (f": {detail}" if detail else "")) from None
     except urllib.error.URLError as e:
         raise ElevenError(f"нет связи с ElevenLabs: {e.reason}") from None
@@ -115,14 +118,34 @@ def list_voices() -> list[dict]:
     for v in j.get("voices", []):
         labels = v.get("labels") or {}
         extra = ", ".join(x for x in (labels.get("gender"), labels.get("accent"), labels.get("age")) if x)
-        out.append({"voice_id": v["voice_id"], "name": v.get("name", v["voice_id"]) + (f" ({extra})" if extra else "")})
+        out.append({"voice_id": v["voice_id"], "name": v.get("name", v["voice_id"]) + (f" ({extra})" if extra else ""),
+                    "category": v.get("category", ""), "library": _is_library(v)})
     return out
+
+
+def _is_library(v: dict) -> bool:
+    """A voice added from the shared ElevenLabs library (not premade, not the user's own)."""
+    cat = v.get("category", "")
+    if cat == "premade":
+        return False
+    sharing = v.get("sharing") or {}
+    return (cat in LIBRARY_CATEGORIES or v.get("is_owner") is False
+            or (isinstance(sharing, dict) and sharing.get("status") == "copied"))
+
+
+def usable_voices(voices: list[dict], tier: str | None) -> list[dict]:
+    """Voices this plan can use through the API, best narrator first."""
+    vs = [v for v in voices if not (tier == "free" and v.get("library"))]
+    def rank(v):
+        first = v["name"].split(" ")[0].split("-")[0].strip()
+        return (PREFERRED.index(first) if first in PREFERRED else len(PREFERRED), v["name"])
+    return sorted(vs, key=rank)
 
 
 def quota() -> dict | None:
     try:
         j = json.loads(_request("GET", "/v1/user/subscription"))
-        return {"used": int(j.get("character_count", 0)), "limit": int(j.get("character_limit", 0))}
+        return {"used": int(j.get("character_count", 0)), "limit": int(j.get("character_limit", 0)), "tier": j.get("tier")}
     except ElevenError:
         return None
 

@@ -72,19 +72,25 @@ def _eleven_settings() -> dict:
     if not eleven.has_key():
         box.error("Ключ ElevenLabs не найден. Добавьте строку ELEVENLABS_API_KEY=... в файл .env ZENIX (не в чат) и перезапустите ZENIX.")
         return {"ok": False}
-    if box.button("Загрузить мои голоса (бесплатно)", key="af_el_load"):
+    if "af_el_voices" not in st.session_state or box.button("Обновить список голосов (бесплатно)", key="af_el_load"):
         try:
-            st.session_state["af_el_voices"] = eleven.list_voices()
             st.session_state["af_el_quota"] = eleven.quota()
+            st.session_state["af_el_voices"] = eleven.list_voices()
         except Exception as e:
+            st.session_state["af_el_voices"] = []
             box.error(f"Не удалось получить голоса: {e}")
-    voices = [eleven.DEFAULT_VOICE] + [v for v in st.session_state.get("af_el_voices", []) if v["voice_id"] != eleven.DEFAULT_VOICE["voice_id"]]
+    q = st.session_state.get("af_el_quota") or {}
+    voices = eleven.usable_voices(st.session_state.get("af_el_voices", []), q.get("tier"))
+    if not voices:
+        box.warning("Нет доступных голосов. Проверьте ключ (доступ Voices: Read) и нажмите «Обновить список голосов».")
+        return {"ok": False}
+    if q.get("tier") == "free":
+        box.caption("Тариф Free: голоса из библиотеки ElevenLabs (например Karti) через API недоступны, показаны стандартные голоса.")
     names = [v["name"] for v in voices]
     pick = box.selectbox("Голос ElevenLabs", names, key="af_el_voice")
     voice_id = voices[names.index(pick)]["voice_id"]
     model = box.selectbox("Модель", list(eleven.MODELS), format_func=lambda m: eleven.MODELS[m][0], key="af_el_model")
-    q = st.session_state.get("af_el_quota")
-    if q and q["limit"]:
+    if q.get("limit"):
         box.caption(f"Использовано в этом месяце: {q['used']:,} из {q['limit']:,} символов".replace(",", " "))
     plan_text = st.session_state.get("af_plan_edit") or st.session_state.get("af_plan_text")
     if plan_text:
