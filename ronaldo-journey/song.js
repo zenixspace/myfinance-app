@@ -205,7 +205,7 @@ for (const l of sc.vo) {
   for (let i = 0; i < N; i++) { voice.L[i] += b.L[i]; voice.R[i] += b.R[i]; }
   voCount++;
 }
-if (voCount) MIX.duck([strings, piano, brass, choir, crowd, amb, perc], voice, { depth: 0.55, release: 0.35 });
+if (voCount) MIX.duck([strings, piano, brass, choir, crowd, amb, perc, fx], voice, { depth: 0.68, release: 0.35 });
 
 // ================= mix =================
 MIX.sidechain([strings, choir], kicks.filter((t) => t >= T(8)), { depth: 0.25, release: 0.2 });
@@ -214,7 +214,7 @@ const stems = {
   verb: reverb(verb, { room: 0.86, damp: 0.35 }),
   hall: reverb(hall, { room: 0.9, damp: 0.4, predelay: 0.02 }),
 };
-const GAIN = { strings: 6.0, piano: 1.0, brass: 1.5, perc: 0.55, choir: 4.5, crowd: 1.6, amb: 3.0, fx: 0.55, voice: 1.5, verb: 1.0, hall: 0.9 };
+const GAIN = { strings: 6.0, piano: 1.0, brass: 1.5, perc: 0.55, choir: 4.5, crowd: 1.6, amb: 3.0, fx: 0.55, voice: 2.0, verb: 1.0, hall: 0.9 };
 const out = path.join(__dirname, 'out');
 fs.mkdirSync(out, { recursive: true });
 const mix = MIX.mixdown(stems, GAIN, { stemDir: process.env.STEMS ? out : null });

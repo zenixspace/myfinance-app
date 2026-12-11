@@ -90,8 +90,9 @@
   // ---------- the narration (rendered by voice-eleven.js; film has NO on-screen text) ----------
   const vo = [
     { id: 'l1', at: 0.7, text: 'Madeira, Portugal. A boy, a ball... and a dream bigger than the island.' },
-    { id: 'l2', at: T(4) + 0.5, text: 'At eighteen: Manchester. Speed. Skill. No fear. The world began to notice.' },
-    { id: 'l3', at: T(8) + 0.4, text: 'Madrid. Goals that broke records. Leaps that defied gravity.' },
+    { id: 'l2', at: T(4) + 0.4, text: 'At eighteen: Manchester. Speed. Skill. No fear. The world began to notice.' },
+    { id: 'l3a', at: T(8) + 0.3, text: 'Madrid. Goals that broke records.' },
+    { id: 'l3b', at: T(11) + 0.3, text: 'Leaps that defied gravity.' }, // after the landing, so no word sits on the header
     { id: 'l4', at: T(12) + 0.5, text: "Five Ballon d'Ors. Over nine hundred goals. A legend who never stopped believing." },
   ];
 
