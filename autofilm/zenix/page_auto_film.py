@@ -2,7 +2,7 @@
 
 Integration: call render(out_dir=...) from a Streamlit page, where out_dir is the project's renders folder,
 e.g. output/project_<n>/renders. Needs Node.js, ffmpeg and Chrome/Edge (already on this computer).
-Paid features (Claude planning) are OFF unless the user ticks the confirmation box.
+Paid features (Claude planning, ElevenLabs narration) are OFF unless the user ticks their confirmation box.
 """
 from __future__ import annotations
 
@@ -17,6 +17,7 @@ import streamlit as st
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from planner import CATALOG, claude_plan, template_plan  # noqa: E402
+import eleven  # noqa: E402
 
 ENGINE_DIR = Path(__file__).resolve().parent.parent  # the autofilm folder (make.js lives here)
 
@@ -61,6 +62,42 @@ def _make_film(plan: dict, out_dir: Path, voice: str, draft: bool, progress, sta
     return result
 
 
+def _eleven_settings() -> dict:
+    """ElevenLabs block: key check, voice, model, cost estimate, confirmation. Nothing paid happens here."""
+    try:
+        box = st.container(border=True)
+    except TypeError:  # older Streamlit
+        box = st.container()
+    box.markdown("**Озвучка ElevenLabs** — платно, кредиты спишутся с вашего аккаунта ElevenLabs.")
+    if not eleven.has_key():
+        box.error("Ключ ElevenLabs не найден. Добавьте строку ELEVENLABS_API_KEY=... в файл .env ZENIX (не в чат) и перезапустите ZENIX.")
+        return {"ok": False}
+    if box.button("Загрузить мои голоса (бесплатно)", key="af_el_load"):
+        try:
+            st.session_state["af_el_voices"] = eleven.list_voices()
+            st.session_state["af_el_quota"] = eleven.quota()
+        except Exception as e:
+            box.error(f"Не удалось получить голоса: {e}")
+    voices = [eleven.DEFAULT_VOICE] + [v for v in st.session_state.get("af_el_voices", []) if v["voice_id"] != eleven.DEFAULT_VOICE["voice_id"]]
+    names = [v["name"] for v in voices]
+    pick = box.selectbox("Голос ElevenLabs", names, key="af_el_voice")
+    voice_id = voices[names.index(pick)]["voice_id"]
+    model = box.selectbox("Модель", list(eleven.MODELS), format_func=lambda m: eleven.MODELS[m][0], key="af_el_model")
+    q = st.session_state.get("af_el_quota")
+    if q and q["limit"]:
+        box.caption(f"Использовано в этом месяце: {q['used']:,} из {q['limit']:,} символов".replace(",", " "))
+    plan_text = st.session_state.get("af_plan_edit") or st.session_state.get("af_plan_text")
+    if plan_text:
+        try:
+            est = eleven.estimate(json.loads(plan_text), model)
+            box.info(f"Озвучка: {est['lines']} фраз, {est['chars']} символов ≈ {est['credits']} кредитов (точная цена зависит от тарифа). "
+                     "Уже озвученные фразы берутся из кэша бесплатно.")
+        except json.JSONDecodeError:
+            pass
+    ok = box.checkbox("Подтверждаю платную озвучку ElevenLabs", key="af_el_ok")
+    return {"ok": ok, "voice_id": voice_id, "model": model}
+
+
 def render(out_dir: str | Path) -> None:
     st.header("🎬 Авто-фильм")
     st.caption("Тема → сценарий → готовое видео 9:16. Это **код-анимация** (2D, нарисована программой), **не ИИ-видео**.")
@@ -76,8 +113,9 @@ def render(out_dir: str | Path) -> None:
         st.info("Один вызов Claude (модель claude-opus-5-5) стоит обычно несколько центов. Он спишется с вашего API-аккаунта.")
         paid_ok = st.checkbox("Подтверждаю платный вызов Claude API", key="af_paid_ok")
     language = st.selectbox("Язык озвучки", ["English", "Russian"], key="af_lang")
-    voice_label = st.selectbox("Голос", ["Голос Windows (бесплатно)", "Без голоса"], key="af_voice")
-    voice = {"Голос Windows (бесплатно)": "auto", "Без голоса": "none"}[voice_label]
+    voice_label = st.selectbox("Голос", ["Голос Windows (бесплатно)", "ElevenLabs (платно)", "Без голоса"], key="af_voice")
+    voice = {"Голос Windows (бесплатно)": "auto", "ElevenLabs (платно)": "eleven", "Без голоса": "none"}[voice_label]
+    el = _eleven_settings() if voice == "eleven" else None
     draft = st.checkbox("Быстрый черновик (половинное разрешение)", key="af_draft")
 
     if st.button("1. Написать план", disabled=not topic.strip(), key="af_plan_btn"):
@@ -90,7 +128,7 @@ def render(out_dir: str | Path) -> None:
                     plan = claude_plan(topic.strip(), confirm_paid=True, language=language)
             else:
                 plan = template_plan(topic.strip(), language)
-            if language == "Russian":
+            if language == "Russian" and voice != "eleven":
                 plan["voice"] = {"engine": voice, "voice": "ru-RU|Female"}
             st.session_state["af_plan_text"] = json.dumps(plan, ensure_ascii=False, indent=2)
         except Exception as e:  # show the reason, keep the page alive
@@ -108,7 +146,21 @@ def render(out_dir: str | Path) -> None:
                 st.stop()
             progress = st.progress(0.0, text="старт")
             status = st.container()
-            res = _make_film(plan, out_dir, voice, draft, progress, status)
+            make_voice = voice
+            if voice == "eleven":
+                if not (el and el["ok"]):
+                    st.warning("Сначала подтвердите платную озвучку ElevenLabs (или выберите бесплатный голос).")
+                    st.stop()
+                try:
+                    vo = eleven.synthesize(plan, out_dir, voice_id=el["voice_id"], model=el["model"], confirm_paid=True,
+                                           on_line=lambda n, total, text: progress.progress(0.02 + 0.08 * n / max(1, total), text=f"ElevenLabs: фраза {n + 1} из {total}"))
+                except Exception as e:
+                    st.error(f"Озвучка ElevenLabs не получилась: {e}")
+                    st.stop()
+                status.info(f"ElevenLabs: новых фраз {vo['made']}, из кэша {vo['reused']} (кэш не оплачивается повторно).")
+                plan["voice"] = {"engine": "files", "voice": "", "dir": vo["dir"]}
+                make_voice = "files"
+            res = _make_film(plan, out_dir, make_voice, draft, progress, status)
             if res.get("error"):
                 st.error(f"Видео не получилось: {res['error']}")
             else:
