@@ -85,11 +85,65 @@ def _eleven_settings() -> dict:
         box.warning("Нет доступных голосов. Проверьте ключ (доступ Voices: Read) и нажмите «Обновить список голосов».")
         return {"ok": False}
     if q.get("tier") == "free":
-        box.caption("Тариф Free: голоса из библиотеки ElevenLabs (например Karti) через API недоступны, показаны стандартные голоса.")
-    names = [v["name"] for v in voices]
-    pick = box.selectbox("Голос ElevenLabs", names, key="af_el_voice")
-    voice_id = voices[names.index(pick)]["voice_id"]
-    model = box.selectbox("Модель", list(eleven.MODELS), format_func=lambda m: eleven.MODELS[m][0], key="af_el_model")
+        box.caption("Тариф Free: показаны только голоса, которые ваш тариф может использовать через API "
+                    "(голоса из библиотеки, например Karti, скрыты).")
+    prefs = eleven.load_prefs()
+
+    # --- which voice
+    gender = box.radio("Показать голоса", ["Все", "Мужские", "Женские"], horizontal=True, key="af_el_gender")
+    gmap = {"Мужские": "male", "Женские": "female"}
+    shown = [v for v in voices if gender == "Все" or v.get("gender") == gmap[gender]] or voices
+    names = [v["name"] for v in shown]
+    saved = next((i for i, v in enumerate(shown) if v["voice_id"] == prefs.get("voice_id")), 0)
+    pick = box.selectbox(f"Голос ElevenLabs ({len(shown)} доступно)", names, index=saved, key="af_el_voice")
+    chosen = shown[names.index(pick)]
+    voice_id = chosen["voice_id"]
+    if chosen.get("description"):
+        box.caption(chosen["description"])
+    if chosen.get("preview_url"):
+        box.caption("▶ Образец голоса от ElevenLabs (бесплатно):")
+        box.audio(chosen["preview_url"])
+
+    model_ids = list(eleven.MODELS)
+    model = box.selectbox("Модель", model_ids, format_func=lambda m: eleven.MODELS[m][0],
+                          index=model_ids.index(prefs["model"]) if prefs.get("model") in model_ids else 0, key="af_el_model")
+
+    # --- how it sounds
+    with box.expander("🎚 Настройка голоса", expanded=False):
+        preset = st.selectbox("Готовый стиль", ["Мои настройки"] + list(eleven.PRESETS), key="af_el_preset")
+        base = eleven.clean_settings(eleven.PRESETS.get(preset) or prefs.get("settings"))
+        sfx = "" if preset == "Мои настройки" else "_" + str(list(eleven.PRESETS).index(preset))
+        settings = {
+            "speed": st.slider("Скорость речи", 0.7, 1.2, base["speed"], 0.01, key="af_el_speed" + sfx,
+                               help="1.0 — обычная. Меньше — медленнее и весомее, больше — быстрее."),
+            "stability": st.slider("Стабильность", 0.0, 1.0, base["stability"], 0.05, key="af_el_stab" + sfx,
+                                   help="Меньше — живее и эмоциональнее, больше — ровнее и спокойнее."),
+            "similarity_boost": st.slider("Похожесть на оригинал", 0.0, 1.0, base["similarity_boost"], 0.05, key="af_el_sim" + sfx,
+                                          help="Насколько точно держать тембр выбранного голоса."),
+            "style": st.slider("Выразительность", 0.0, 1.0, base["style"], 0.05, key="af_el_style" + sfx,
+                               help="Больше — драматичнее подача. Высокие значения иногда звучат неестественно."),
+            "use_speaker_boost": st.checkbox("Усилить чёткость голоса", base["use_speaker_boost"], key="af_el_boost" + sfx),
+        }
+        st.markdown("**Проверить настройки на одной фразе** (платно, около 1 кредита за символ; повтор той же фразы бесплатно)")
+        plan_text0 = st.session_state.get("af_plan_edit") or st.session_state.get("af_plan_text") or ""
+        first = ""
+        try:
+            first = next((x.get("narration", "") for x in json.loads(plan_text0).get("scenes", []) if x.get("narration")), "")
+        except (ValueError, AttributeError):
+            pass
+        phrase = st.text_input("Фраза для пробы", first or "Every story starts small. This one is about you.", key="af_el_phrase")
+        st.caption(f"≈ {round(len(phrase.strip()[:300]) * eleven.MODELS[model][1])} кредитов")
+        try_ok = st.checkbox("Подтверждаю платную пробную фразу", key="af_el_try_ok")
+        if st.button("▶ Прослушать с этими настройками", disabled=not try_ok, key="af_el_try"):
+            try:
+                with st.spinner("ElevenLabs озвучивает фразу…"):
+                    f = eleven.sample(phrase, st.session_state.get("af_out_dir", "."), voice_id=voice_id, model=model,
+                                      settings=settings, confirm_paid=True)
+                st.audio(f.read_bytes(), format="audio/mp3")
+            except Exception as e:
+                st.error(f"Не получилось: {e}")
+    eleven.save_prefs({"voice_id": voice_id, "voice_name": chosen["name"], "model": model, "settings": eleven.clean_settings(settings)})
+
     if q.get("limit"):
         box.caption(f"Использовано в этом месяце: {q['used']:,} из {q['limit']:,} символов".replace(",", " "))
     plan_text = st.session_state.get("af_plan_edit") or st.session_state.get("af_plan_text")
@@ -101,13 +155,14 @@ def _eleven_settings() -> dict:
         except json.JSONDecodeError:
             pass
     ok = box.checkbox("Подтверждаю платную озвучку ElevenLabs", key="af_el_ok")
-    return {"ok": ok, "voice_id": voice_id, "model": model}
+    return {"ok": ok, "voice_id": voice_id, "model": model, "settings": settings}
 
 
 def render(out_dir: str | Path) -> None:
     st.header("🎬 Авто-фильм")
     st.caption("Тема → сценарий → готовое видео 9:16. Это **код-анимация** (2D, нарисована программой), **не ИИ-видео**.")
     out_dir = Path(out_dir)
+    st.session_state["af_out_dir"] = str(out_dir)
 
     topic = st.text_area("Тема видео", placeholder="Например: как молодой мечтатель построил бизнес-империю", key="af_topic")
 
@@ -171,7 +226,7 @@ def render(out_dir: str | Path) -> None:
                     st.warning("Сначала подтвердите платную озвучку ElevenLabs (или выберите бесплатный голос).")
                     st.stop()
                 try:
-                    vo = eleven.synthesize(plan, out_dir, voice_id=el["voice_id"], model=el["model"], confirm_paid=True,
+                    vo = eleven.synthesize(plan, out_dir, voice_id=el["voice_id"], model=el["model"], settings=el["settings"], confirm_paid=True,
                                            on_line=lambda n, total, text: progress.progress(0.02 + 0.08 * n / max(1, total), text=f"ElevenLabs: фраза {n + 1} из {total}"))
                 except Exception as e:
                     st.error(f"Озвучка ElevenLabs не получилась: {e}")

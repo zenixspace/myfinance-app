@@ -119,7 +119,9 @@ def list_voices() -> list[dict]:
         labels = v.get("labels") or {}
         extra = ", ".join(x for x in (labels.get("gender"), labels.get("accent"), labels.get("age")) if x)
         out.append({"voice_id": v["voice_id"], "name": v.get("name", v["voice_id"]) + (f" ({extra})" if extra else ""),
-                    "category": v.get("category", ""), "library": _is_library(v)})
+                    "category": v.get("category", ""), "library": _is_library(v),
+                    "gender": (labels.get("gender") or "").lower(), "preview_url": v.get("preview_url") or "",
+                    "description": (v.get("description") or labels.get("description") or labels.get("use_case") or "")[:160]})
     return out
 
 
@@ -160,12 +162,76 @@ def estimate(plan: dict, model: str = DEFAULT_MODEL) -> dict:
     return {"lines": len(_lines(plan)), "chars": chars, "credits": round(chars * MODELS.get(model, ("", 1.0))[1])}
 
 
-def _cache_name(text: str, voice_id: str, model: str) -> str:
-    return hashlib.sha1(f"{model}|{voice_id}|{text}".encode("utf-8")).hexdigest()[:20] + ".mp3"
+# ----------------------------------------------------------------------------- voice settings
+DEFAULT_SETTINGS = {"speed": 1.0, "stability": 0.45, "similarity_boost": 0.8, "style": 0.2, "use_speaker_boost": True}
+PRESETS = {
+    "Диктор: спокойно и глубоко": {"speed": 0.95, "stability": 0.6, "similarity_boost": 0.8, "style": 0.1, "use_speaker_boost": True},
+    "Кино-трейлер: эмоционально": {"speed": 0.92, "stability": 0.3, "similarity_boost": 0.85, "style": 0.55, "use_speaker_boost": True},
+    "Мотивация: энергично": {"speed": 1.08, "stability": 0.35, "similarity_boost": 0.8, "style": 0.45, "use_speaker_boost": True},
+    "Новости: ровно и чётко": {"speed": 1.0, "stability": 0.75, "similarity_boost": 0.75, "style": 0.0, "use_speaker_boost": True},
+}
+PREFS_FILE = ENGINE_DIR / "out" / "voice_prefs.json"   # the user's last voice and settings (no secrets)
+
+
+def clean_settings(st: dict | None) -> dict:
+    s = dict(DEFAULT_SETTINGS)
+    for k, v in (st or {}).items():
+        if k == "use_speaker_boost":
+            s[k] = bool(v)
+        elif k in s:
+            lo, hi = (0.7, 1.2) if k == "speed" else (0.0, 1.0)
+            s[k] = round(min(hi, max(lo, float(v))), 2)
+    return s
+
+
+def load_prefs() -> dict:
+    try:
+        return json.loads(PREFS_FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def save_prefs(prefs: dict) -> None:
+    try:
+        PREFS_FILE.parent.mkdir(parents=True, exist_ok=True)
+        PREFS_FILE.write_text(json.dumps(prefs, ensure_ascii=False, indent=1), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def _cache_name(text: str, voice_id: str, model: str, settings: dict | None = None) -> str:
+    extra = "" if settings is None else "|" + json.dumps(clean_settings(settings), sort_keys=True)
+    return hashlib.sha1(f"{model}|{voice_id}|{text}{extra}".encode("utf-8")).hexdigest()[:20] + ".mp3"
+
+
+def _tts(text: str, voice_id: str, model: str, settings: dict) -> bytes:
+    audio = _request("POST", f"/v1/text-to-speech/{voice_id}?output_format=mp3_44100_128",
+                     {"text": text, "model_id": model, "voice_settings": clean_settings(settings)}, accept="audio/mpeg")
+    if len(audio) < 1000:
+        raise ElevenError("пустой ответ ElevenLabs")
+    return audio
+
+
+def sample(text: str, out_dir: str | Path, *, voice_id: str, model: str = DEFAULT_MODEL, settings: dict | None = None,
+           confirm_paid: bool = False) -> Path:
+    """PAID (unless cached): one test phrase with these settings, to hear them before the whole film."""
+    if not confirm_paid:
+        raise PermissionError("Пробная фраза ElevenLabs платная: нужно подтверждение пользователя.")
+    text = text.strip()[:300]
+    if not text:
+        raise ElevenError("пустая фраза")
+    cache = Path(out_dir) / "voice_cache"
+    cache.mkdir(parents=True, exist_ok=True)
+    f = cache / _cache_name(text, voice_id, model, settings)
+    if not (f.is_file() and f.stat().st_size > 1000):
+        tmp = f.with_suffix(".part")
+        tmp.write_bytes(_tts(text, voice_id, model, settings or {}))
+        tmp.replace(f)
+    return f
 
 
 def synthesize(plan: dict, out_dir: str | Path, *, voice_id: str, model: str = DEFAULT_MODEL,
-               confirm_paid: bool = False, on_line=None) -> dict:
+               settings: dict | None = None, confirm_paid: bool = False, on_line=None) -> dict:
     """Make s<i>.mp3 for every scene with narration. PAID unless every line is cached."""
     if not confirm_paid:
         raise PermissionError("Озвучка ElevenLabs платная: нужно подтверждение пользователя.")
@@ -177,23 +243,18 @@ def synthesize(plan: dict, out_dir: str | Path, *, voice_id: str, model: str = D
     cache = out_dir / "voice_cache"
     cache.mkdir(parents=True, exist_ok=True)
     lines = _lines(plan)
-    run_id = hashlib.sha1(json.dumps([voice_id, model, lines], ensure_ascii=False).encode("utf-8")).hexdigest()[:10]
+    run_id = hashlib.sha1(json.dumps([voice_id, model, lines, settings and clean_settings(settings)], ensure_ascii=False).encode("utf-8")).hexdigest()[:10]
     vo_dir = out_dir / f"vo_{run_id}"
     vo_dir.mkdir(parents=True, exist_ok=True)
     made, reused = 0, 0
     for n, (i, text) in enumerate(lines):
-        cached = cache / _cache_name(text, voice_id, model)
+        cached = cache / _cache_name(text, voice_id, model, settings)
         if cached.is_file() and cached.stat().st_size > 1000:
             reused += 1
         else:
             if on_line:
                 on_line(n, len(lines), text)
-            audio = _request("POST", f"/v1/text-to-speech/{voice_id}?output_format=mp3_44100_128",
-                             {"text": text, "model_id": model,
-                              "voice_settings": {"stability": 0.45, "similarity_boost": 0.8, "style": 0.2}},
-                             accept="audio/mpeg")
-            if len(audio) < 1000:
-                raise ElevenError(f"пустой ответ для фразы {i + 1}")
+            audio = _tts(text, voice_id, model, settings or DEFAULT_SETTINGS)
             tmp = cached.with_suffix(".part")
             tmp.write_bytes(audio)
             tmp.replace(cached)
