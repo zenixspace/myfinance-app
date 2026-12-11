@@ -1,0 +1,18 @@
+{
+  "title": "From Zero to Empire",
+  "topic": "How a young dreamer built a business empire",
+  "format": "9:16",
+  "language": "en",
+  "hero": { "skin": "#C98A62", "hair": "#1C1512", "hairStyle": "quiff", "outfit": "suit", "shirt": "#1E2333", "facialHair": "none", "glasses": "none", "build": "regular" },
+  "voice": { "engine": "auto", "voice": "" },
+  "scenes": [
+    { "location": "room", "time": "night", "action": "typing", "shot": "medium", "camera": "push_in", "mood": "mysterious", "transition": "fade", "accent": "none",
+      "narration": "Midnight. A tiny room, a laptop, and one idea he could not let go of." },
+    { "location": "city_night", "time": "night", "action": "walk", "shot": "wide", "camera": "rise", "mood": "inspiring", "transition": "dip", "accent": "flash",
+      "narration": "Every door said no. So he built his own door." },
+    { "location": "chart", "time": "night", "action": "point", "shot": "medium", "camera": "pan_right", "mood": "epic", "transition": "flash", "accent": "growth",
+      "narration": "One customer became a thousand. A thousand became a million." },
+    { "location": "yacht", "time": "sunset", "action": "celebrate", "shot": "wide", "camera": "pull_out", "mood": "triumphant", "transition": "whip", "accent": "fireworks",
+      "narration": "Today, the boy from that tiny room owns the horizon." }
+  ]
+}
